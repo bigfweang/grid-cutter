@@ -40,6 +40,59 @@ def detect_black_boxes(
     return _assign_row_cols(sort_boxes_reading_order(boxes))
 
 
+def detect_content_cards(
+    image: Image.Image,
+    min_width: int = 70,
+    min_height: int = 70,
+    min_area: int = 3500,
+    padding: int = 0,
+) -> list[Box]:
+    if padding < 0:
+        raise ValueError("Padding must be zero or greater.")
+    if min_width <= 0 or min_height <= 0 or min_area <= 0:
+        raise ValueError("Minimum size settings must be greater than zero.")
+
+    array = np.array(image.convert("RGB"))
+    brightness = array.mean(axis=2)
+    colorfulness = array.max(axis=2) - array.min(axis=2)
+    edge_strength = _color_edge_strength(array)
+    mask = (
+        (colorfulness > 28)
+        | ((brightness > 75) & (edge_strength > 12))
+        | (edge_strength > 45)
+    )
+    mask = _morphological_close(mask, radius=2)
+
+    boxes = _boxes_from_mask(
+        mask=mask,
+        min_width=min_width,
+        min_height=min_height,
+        min_area=min_area,
+        padding=padding,
+    )
+    brightness_boxes = _boxes_from_mask(
+        mask=brightness > 55,
+        min_width=min_width,
+        min_height=min_height,
+        min_area=min_area,
+        padding=padding,
+    )
+    boxes.extend(brightness_boxes)
+    boxes = _remove_overlapping_boxes(boxes)
+    return _assign_row_cols(sort_boxes_reading_order(boxes))
+
+
+def detect_auto_regions(image: Image.Image, padding: int = 6) -> list[Box]:
+    black_boxes = detect_black_boxes(image, padding=padding)
+    card_boxes = detect_content_cards(image, padding=0)
+
+    if not black_boxes:
+        return card_boxes
+    if card_boxes and _black_detection_is_suspicious(black_boxes, image.size):
+        return card_boxes
+    return black_boxes
+
+
 def detect_fixed_grid(width: int, height: int, rows: int, cols: int, padding: int = 0) -> list[Box]:
     if rows <= 0 or cols <= 0:
         raise ValueError("Rows and columns must be greater than zero.")
@@ -74,6 +127,142 @@ def detect_fixed_grid(width: int, height: int, rows: int, cols: int, padding: in
             )
 
     return sort_boxes_reading_order(boxes)
+
+
+def _color_edge_strength(array: np.ndarray) -> np.ndarray:
+    edge = np.zeros(array.shape[:2], dtype=np.float64)
+    horizontal = np.abs(array[:, 1:].astype(int) - array[:, :-1].astype(int)).mean(axis=2)
+    vertical = np.abs(array[1:, :].astype(int) - array[:-1, :].astype(int)).mean(axis=2)
+    edge[:, 1:] = np.maximum(edge[:, 1:], horizontal)
+    edge[1:, :] = np.maximum(edge[1:, :], vertical)
+    return edge
+
+
+def _morphological_close(mask: np.ndarray, radius: int) -> np.ndarray:
+    dilated = _dilate(mask, radius=radius)
+    return _erode(dilated, radius=radius)
+
+
+def _dilate(mask: np.ndarray, radius: int) -> np.ndarray:
+    if radius <= 0:
+        return mask.copy()
+    padded = np.pad(mask, radius, mode="constant", constant_values=False)
+    result = np.zeros(mask.shape, dtype=bool)
+    size = radius * 2 + 1
+    for y_offset in range(size):
+        for x_offset in range(size):
+            result |= padded[y_offset : y_offset + mask.shape[0], x_offset : x_offset + mask.shape[1]]
+    return result
+
+
+def _erode(mask: np.ndarray, radius: int) -> np.ndarray:
+    if radius <= 0:
+        return mask.copy()
+    padded = np.pad(mask, radius, mode="constant", constant_values=False)
+    result = np.ones(mask.shape, dtype=bool)
+    size = radius * 2 + 1
+    for y_offset in range(size):
+        for x_offset in range(size):
+            result &= padded[y_offset : y_offset + mask.shape[0], x_offset : x_offset + mask.shape[1]]
+    return result
+
+
+def _boxes_from_mask(
+    mask: np.ndarray,
+    min_width: int,
+    min_height: int,
+    min_area: int,
+    padding: int,
+) -> list[Box]:
+    height, width = mask.shape
+    visited = np.zeros(mask.shape, dtype=bool)
+    boxes: list[Box] = []
+
+    for start_y in range(height):
+        for start_x in range(width):
+            if visited[start_y, start_x] or not mask[start_y, start_x]:
+                continue
+
+            min_x, max_x, min_y, max_y, pixel_count = _flood_fill_dark_component(
+                mask=mask,
+                visited=visited,
+                start_x=start_x,
+                start_y=start_y,
+            )
+            box_width = max_x - min_x + 1
+            box_height = max_y - min_y + 1
+            box_area = box_width * box_height
+            if box_width < min_width or box_height < min_height or box_area < min_area:
+                continue
+            if box_width > width * 0.85 or box_height > height * 0.85:
+                continue
+            if pixel_count / box_area < 0.12:
+                continue
+
+            box = _make_box_with_content(
+                left=max(0, min_x - padding),
+                top=max(0, min_y - padding),
+                right=min(width, max_x + 1 + padding),
+                bottom=min(height, max_y + 1 + padding),
+                border_width=0,
+                padding=0,
+            )
+            if box is not None:
+                boxes.append(box)
+
+    return boxes
+
+
+def _remove_overlapping_boxes(boxes: list[Box]) -> list[Box]:
+    ordered = sorted(boxes, key=lambda box: box.w * box.h, reverse=True)
+    kept: list[Box] = []
+    for box in ordered:
+        if any(_overlap_ratio(box, existing) > 0.65 for existing in kept):
+            continue
+        if any(_contains_mostly(existing, box) for existing in kept):
+            continue
+        kept.append(box)
+    return sort_boxes_reading_order(kept)
+
+
+def _black_detection_is_suspicious(boxes: list[Box], image_size: tuple[int, int]) -> bool:
+    if not boxes:
+        return True
+
+    image_width, image_height = image_size
+    average_border_width = sum(box.border_width for box in boxes) / len(boxes)
+    if average_border_width > max(24, min(image_width, image_height) * 0.03):
+        return True
+    if any(box.border_width > max(36, min(box.w, box.h) * 0.2) for box in boxes):
+        return True
+
+    overlap_pairs = 0
+    for index, box in enumerate(boxes):
+        for other in boxes[index + 1 :]:
+            if _overlap_ratio(box, other) > 0.25:
+                overlap_pairs += 1
+    return overlap_pairs >= max(2, len(boxes) // 4)
+
+
+def _overlap_ratio(first: Box, second: Box) -> float:
+    overlap_left = max(first.x, second.x)
+    overlap_top = max(first.y, second.y)
+    overlap_right = min(first.x2, second.x2)
+    overlap_bottom = min(first.y2, second.y2)
+    if overlap_right <= overlap_left or overlap_bottom <= overlap_top:
+        return 0.0
+
+    overlap_area = (overlap_right - overlap_left) * (overlap_bottom - overlap_top)
+    smaller_area = min(first.w * first.h, second.w * second.h)
+    if smaller_area <= 0:
+        return 0.0
+    return overlap_area / smaller_area
+
+
+def _contains_mostly(outer: Box, inner: Box) -> bool:
+    if outer.w * outer.h <= inner.w * inner.h:
+        return False
+    return _overlap_ratio(outer, inner) > 0.9
 
 
 def _detect_closed_frame_components(

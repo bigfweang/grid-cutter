@@ -2,16 +2,17 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from PIL import ImageTk
+from PIL import Image, ImageTk
 
 from grid_cutter.cropper import crop_all
-from grid_cutter.detector import detect_black_boxes, detect_fixed_grid
+from grid_cutter.detector import detect_auto_regions, detect_fixed_grid
 from grid_cutter.exporter import export_crops
 from grid_cutter.image_loader import SUPPORTED_IMAGE_EXTENSIONS, LoadedImagePreview, load_image_preview
 from grid_cutter.models import Box
 
 
 PREVIEW_MAX_SIZE = (860, 560)
+PREVIEW_PADDING = 24
 
 
 class GridCutterApp:
@@ -71,7 +72,7 @@ class GridCutterApp:
         padding_spinbox = ttk.Spinbox(controls, from_=0, to=100, width=5, textvariable=self.padding_var)
         padding_spinbox.grid(row=0, column=5, sticky="w", padx=(4, 12))
 
-        ttk.Button(controls, text="自动识别黑框", command=self.preview_auto_boxes).grid(row=0, column=6, sticky="w", padx=(0, 8))
+        ttk.Button(controls, text="自动识别区域", command=self.preview_auto_boxes).grid(row=0, column=6, sticky="w", padx=(0, 8))
         manual_preview_button = ttk.Button(controls, text="手动行列预览", command=self.preview_fixed_grid)
         manual_preview_button.grid(row=0, column=7, sticky="w", padx=(0, 8))
         ttk.Button(controls, text="选择输出文件夹", command=self.select_output_dir).grid(row=0, column=8, sticky="w", padx=(0, 8))
@@ -109,6 +110,7 @@ class GridCutterApp:
 
         self.preview_canvas = tk.Canvas(preview_frame, bg="#f5f5f5", highlightthickness=1, highlightbackground="#d0d0d0")
         self.preview_canvas.grid(row=0, column=0, sticky="nsew")
+        self.preview_canvas.bind("<Configure>", self._on_preview_canvas_resize)
         self.preview_canvas.create_text(
             430,
             280,
@@ -149,17 +151,40 @@ class GridCutterApp:
 
     def _draw_preview(self, loaded: LoadedImagePreview) -> None:
         self.preview_canvas.delete("all")
-        self.preview_photo = ImageTk.PhotoImage(loaded.preview)
+        canvas_width = self.preview_canvas.winfo_width()
+        canvas_height = self.preview_canvas.winfo_height()
+        if canvas_width <= 1 or canvas_height <= 1:
+            canvas_width, canvas_height = PREVIEW_MAX_SIZE
 
-        canvas_width = max(self.preview_canvas.winfo_width(), PREVIEW_MAX_SIZE[0])
-        canvas_height = max(self.preview_canvas.winfo_height(), PREVIEW_MAX_SIZE[1])
+        preview_width, preview_height = _fit_preview_size(
+            image_size=(loaded.width, loaded.height),
+            canvas_size=(canvas_width, canvas_height),
+            padding=PREVIEW_PADDING,
+        )
+        preview_image = loaded.image.resize((preview_width, preview_height), Image.Resampling.LANCZOS)
+        self.preview_photo = ImageTk.PhotoImage(preview_image)
+
         x = canvas_width // 2
         y = canvas_height // 2
-        self.preview_origin = (x - loaded.preview.width // 2, y - loaded.preview.height // 2)
-        self.preview_scale = loaded.preview.width / loaded.width
+        self.preview_origin = (x - preview_width // 2, y - preview_height // 2)
+        self.preview_scale = preview_width / loaded.width
 
         self.preview_canvas.create_image(x, y, image=self.preview_photo, anchor="center")
         self._draw_boxes()
+
+    def _on_preview_canvas_resize(self, event: tk.Event) -> None:
+        if self.loaded_image is None:
+            self.preview_canvas.delete("all")
+            self.preview_canvas.create_text(
+                max(event.width // 2, 1),
+                max(event.height // 2, 1),
+                text="图片预览会显示在这里。",
+                fill="#666666",
+                anchor="center",
+                tags=("placeholder",),
+            )
+            return
+        self._draw_preview(self.loaded_image)
 
     def select_output_dir(self) -> bool:
         selected = filedialog.askdirectory(title="选择输出文件夹")
@@ -175,7 +200,7 @@ class GridCutterApp:
 
         try:
             _, _, padding = self._read_grid_settings()
-            self.detected_boxes = detect_black_boxes(self.loaded_image.image, padding=padding)
+            self.detected_boxes = detect_auto_regions(self.loaded_image.image, padding=padding)
         except Exception as exc:
             self.status_var.set(str(exc))
             return
@@ -183,10 +208,11 @@ class GridCutterApp:
         self._draw_preview(self.loaded_image)
         if self.detected_boxes:
             self._hide_manual_controls()
-            self._show_border_controls()
-            self.status_var.set(
-                f"自动识别完成：找到 {len(self.detected_boxes)} 个区域，黑边约 {_average_border_width(self.detected_boxes)} px。请选择保留或去掉边框后导出。"
-            )
+            if _average_border_width(self.detected_boxes) > 0:
+                self._show_border_controls()
+            else:
+                self._hide_border_controls()
+            self.status_var.set(_auto_detection_status(self.detected_boxes))
         else:
             self._hide_border_controls()
             self._show_manual_controls()
@@ -298,6 +324,28 @@ def _average_border_width(boxes: list[Box]) -> int:
     if not widths:
         return 0
     return round(sum(widths) / len(widths))
+
+
+def _auto_detection_status(boxes: list[Box]) -> str:
+    border_width = _average_border_width(boxes)
+    if border_width > 0:
+        return f"自动识别完成：找到 {len(boxes)} 个区域，黑边约 {border_width} px。请选择保留或去掉边框后导出。"
+    return f"自动识别完成：找到 {len(boxes)} 个内容区域。"
+
+
+def _fit_preview_size(
+    image_size: tuple[int, int],
+    canvas_size: tuple[int, int],
+    padding: int = PREVIEW_PADDING,
+) -> tuple[int, int]:
+    image_width, image_height = image_size
+    canvas_width, canvas_height = canvas_size
+    available_width = max(1, canvas_width - padding * 2)
+    available_height = max(1, canvas_height - padding * 2)
+    scale = min(available_width / image_width, available_height / image_height)
+    preview_width = max(1, round(image_width * scale))
+    preview_height = max(1, round(image_height * scale))
+    return preview_width, preview_height
 
 
 def run_app() -> None:

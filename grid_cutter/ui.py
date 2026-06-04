@@ -32,7 +32,9 @@ class GridCutterApp:
         self.rows_var = tk.StringVar(value="3")
         self.cols_var = tk.StringVar(value="3")
         self.padding_var = tk.StringVar(value="6")
+        self.border_mode_var = tk.StringVar(value="include")
         self.manual_controls: list[tk.Widget] = []
+        self.border_controls: list[tk.Widget] = []
 
         self._build_layout()
 
@@ -52,7 +54,7 @@ class GridCutterApp:
 
         controls = ttk.Frame(self.root, padding=(12, 0, 12, 8))
         controls.grid(row=1, column=0, sticky="ew")
-        controls.columnconfigure(10, weight=1)
+        controls.columnconfigure(13, weight=1)
 
         rows_label = ttk.Label(controls, text="行数")
         rows_label.grid(row=0, column=0, sticky="w")
@@ -75,7 +77,14 @@ class GridCutterApp:
         ttk.Button(controls, text="选择输出文件夹", command=self.select_output_dir).grid(row=0, column=8, sticky="w", padx=(0, 8))
         ttk.Button(controls, text="导出 PNG", command=self.export_png).grid(row=0, column=9, sticky="w")
 
-        ttk.Label(controls, textvariable=self.output_dir_var, anchor="w").grid(row=0, column=10, sticky="ew", padx=(12, 0))
+        border_label = ttk.Label(controls, text="边框")
+        border_label.grid(row=0, column=10, sticky="w", padx=(4, 4))
+        include_border_radio = ttk.Radiobutton(controls, text="保留", value="include", variable=self.border_mode_var)
+        include_border_radio.grid(row=0, column=11, sticky="w")
+        exclude_border_radio = ttk.Radiobutton(controls, text="去掉", value="exclude", variable=self.border_mode_var)
+        exclude_border_radio.grid(row=0, column=12, sticky="w", padx=(0, 8))
+
+        ttk.Label(controls, textvariable=self.output_dir_var, anchor="w").grid(row=0, column=13, sticky="ew", padx=(12, 0))
         self.manual_controls = [
             rows_label,
             rows_spinbox,
@@ -85,7 +94,13 @@ class GridCutterApp:
             padding_spinbox,
             manual_preview_button,
         ]
+        self.border_controls = [
+            border_label,
+            include_border_radio,
+            exclude_border_radio,
+        ]
         self._hide_manual_controls()
+        self._hide_border_controls()
 
         preview_frame = ttk.Frame(self.root, padding=(12, 0, 12, 8))
         preview_frame.grid(row=2, column=0, sticky="nsew")
@@ -168,8 +183,12 @@ class GridCutterApp:
         self._draw_preview(self.loaded_image)
         if self.detected_boxes:
             self._hide_manual_controls()
-            self.status_var.set(f"自动识别完成：找到 {len(self.detected_boxes)} 个区域。导出前会请你确认红框是否正确。")
+            self._show_border_controls()
+            self.status_var.set(
+                f"自动识别完成：找到 {len(self.detected_boxes)} 个区域，黑边约 {_average_border_width(self.detected_boxes)} px。请选择保留或去掉边框后导出。"
+            )
         else:
+            self._hide_border_controls()
             self._show_manual_controls()
             self.status_var.set("没有自动识别到黑色框。请填写行数和列数，再点“手动行列预览”。")
 
@@ -192,6 +211,7 @@ class GridCutterApp:
             return
 
         self._draw_preview(self.loaded_image)
+        self._hide_border_controls()
         self.status_var.set(f"手动行列预览完成：共 {len(self.detected_boxes)} 个区域。导出前会请你确认红框是否正确。")
 
     def export_png(self) -> None:
@@ -219,7 +239,8 @@ class GridCutterApp:
             return
 
         base_name = Path(self.loaded_image.filename).stem
-        crops = crop_all(self.loaded_image.image, self.detected_boxes)
+        include_border = self.border_mode_var.get() == "include"
+        crops = crop_all(self.loaded_image.image, self.detected_boxes, include_border=include_border)
         exported = export_crops(crops, boxes=self.detected_boxes, output_dir=output_dir, base_name=base_name)
         self.status_var.set(f"导出完成：{len(exported)} 张 PNG 已保存到 {Path(output_dir) / base_name}。")
 
@@ -235,6 +256,14 @@ class GridCutterApp:
 
     def _show_manual_controls(self) -> None:
         for widget in self.manual_controls:
+            widget.grid()
+
+    def _hide_border_controls(self) -> None:
+        for widget in self.border_controls:
+            widget.grid_remove()
+
+    def _show_border_controls(self) -> None:
+        for widget in self.border_controls:
             widget.grid()
 
     def _draw_boxes(self) -> None:
@@ -262,6 +291,13 @@ def _box_label(box: Box, index: int) -> str:
     if box.row is not None and box.col is not None:
         return f"r{box.row:02d}_c{box.col:02d}"
     return f"{index:03d}"
+
+
+def _average_border_width(boxes: list[Box]) -> int:
+    widths = [box.border_width for box in boxes if box.border_width > 0]
+    if not widths:
+        return 0
+    return round(sum(widths) / len(widths))
 
 
 def run_app() -> None:

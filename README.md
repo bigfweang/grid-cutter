@@ -13,6 +13,8 @@ The app currently supports the first automatic export workflow:
 - automatically detect black frames and shared grid lines
 - show filename, dimensions, and format
 - show a scaled image preview with row/column crop labels
+- estimate the detected black border width
+- export with the black border kept or removed
 - confirm whether the red crop regions are correct before export
 - select an output folder
 - export PNG files
@@ -54,9 +56,10 @@ python main.py
 
 1. Select an image.
 2. Grid Cutter automatically detects black frames and previews the red crop regions.
-3. Select an output folder.
-4. Click `Export PNG`.
-5. Confirm that the red crop regions are correct.
+3. Choose whether exported crops should keep or remove the detected black border.
+4. Select an output folder.
+5. Click `Export PNG`.
+6. Confirm that the red crop regions are correct.
 
 If the red crop regions are wrong:
 

@@ -109,7 +109,15 @@ def _detect_closed_frame_components(
             if not _looks_like_frame(mask[min_y : max_y + 1, min_x : max_x + 1]):
                 continue
 
-            box = _inset_box(min_x, min_y, max_x + 1, max_y + 1, padding)
+            border_width = _estimate_frame_border_width(mask[min_y : max_y + 1, min_x : max_x + 1])
+            box = _make_box_with_content(
+                left=min_x,
+                top=min_y,
+                right=max_x + 1,
+                bottom=max_y + 1,
+                border_width=border_width,
+                padding=padding,
+            )
             if box is not None:
                 boxes.append(box)
 
@@ -183,12 +191,33 @@ def _detect_line_grid(
 
     boxes: list[Box] = []
     for row_index in range(len(horizontal_bands) - 1):
-        top = horizontal_bands[row_index][1] + 1
-        bottom = horizontal_bands[row_index + 1][0]
+        raw_top = horizontal_bands[row_index][0]
+        raw_bottom = horizontal_bands[row_index + 1][1] + 1
+        content_top = horizontal_bands[row_index][1] + 1
+        content_bottom = horizontal_bands[row_index + 1][0]
         for col_index in range(len(vertical_bands) - 1):
-            left = vertical_bands[col_index][1] + 1
-            right = vertical_bands[col_index + 1][0]
-            box = _inset_box(left, top, right, bottom, padding)
+            raw_left = vertical_bands[col_index][0]
+            raw_right = vertical_bands[col_index + 1][1] + 1
+            content_left = vertical_bands[col_index][1] + 1
+            content_right = vertical_bands[col_index + 1][0]
+            border_width = _estimate_grid_border_width(
+                horizontal_bands[row_index],
+                horizontal_bands[row_index + 1],
+                vertical_bands[col_index],
+                vertical_bands[col_index + 1],
+            )
+            box = _make_box_with_content(
+                left=raw_left,
+                top=raw_top,
+                right=raw_right,
+                bottom=raw_bottom,
+                border_width=border_width,
+                padding=padding,
+                content_left=content_left,
+                content_top=content_top,
+                content_right=content_right,
+                content_bottom=content_bottom,
+            )
             if box is None:
                 continue
             if box.w < min_width or box.h < min_height or box.w * box.h < min_area:
@@ -216,14 +245,81 @@ def _line_bands(strengths: np.ndarray, threshold: float) -> list[tuple[int, int]
     return bands
 
 
-def _inset_box(left: int, top: int, right: int, bottom: int, padding: int) -> Box | None:
-    x1 = left + padding
-    y1 = top + padding
-    x2 = right - padding
-    y2 = bottom - padding
-    if x2 <= x1 or y2 <= y1:
+def _make_box_with_content(
+    left: int,
+    top: int,
+    right: int,
+    bottom: int,
+    border_width: int,
+    padding: int,
+    content_left: int | None = None,
+    content_top: int | None = None,
+    content_right: int | None = None,
+    content_bottom: int | None = None,
+) -> Box | None:
+    if right <= left or bottom <= top:
         return None
-    return Box(x=x1, y=y1, w=x2 - x1, h=y2 - y1)
+
+    content_bounds_given = (
+        content_left is not None
+        or content_top is not None
+        or content_right is not None
+        or content_bottom is not None
+    )
+    inset = max(0, padding if content_bounds_given else border_width + padding)
+    content_x1 = (content_left if content_left is not None else left) + inset
+    content_y1 = (content_top if content_top is not None else top) + inset
+    content_x2 = (content_right if content_right is not None else right) - inset
+    content_y2 = (content_bottom if content_bottom is not None else bottom) - inset
+    if content_x2 <= content_x1 or content_y2 <= content_y1:
+        return None
+
+    return Box(
+        x=left,
+        y=top,
+        w=right - left,
+        h=bottom - top,
+        border_width=border_width,
+        content_x=content_x1,
+        content_y=content_y1,
+        content_w=content_x2 - content_x1,
+        content_h=content_y2 - content_y1,
+    )
+
+
+def _estimate_frame_border_width(component_mask: np.ndarray) -> int:
+    top = _leading_dark_run(component_mask.mean(axis=1))
+    bottom = _leading_dark_run(component_mask[::-1, :].mean(axis=1))
+    left = _leading_dark_run(component_mask.mean(axis=0))
+    right = _leading_dark_run(component_mask[:, ::-1].mean(axis=0))
+    widths = [width for width in (top, bottom, left, right) if width > 0]
+    if not widths:
+        return 0
+    return max(1, round(sum(widths) / len(widths)))
+
+
+def _estimate_grid_border_width(
+    top_band: tuple[int, int],
+    bottom_band: tuple[int, int],
+    left_band: tuple[int, int],
+    right_band: tuple[int, int],
+) -> int:
+    widths = [
+        top_band[1] - top_band[0] + 1,
+        bottom_band[1] - bottom_band[0] + 1,
+        left_band[1] - left_band[0] + 1,
+        right_band[1] - right_band[0] + 1,
+    ]
+    return max(1, round(sum(widths) / len(widths)))
+
+
+def _leading_dark_run(strengths: np.ndarray) -> int:
+    count = 0
+    for value in strengths:
+        if value < 0.45:
+            break
+        count += 1
+    return count
 
 
 def _assign_row_cols(boxes: list[Box]) -> list[Box]:
@@ -249,6 +345,19 @@ def _assign_row_cols(boxes: list[Box]) -> list[Box]:
             row_col_by_box[id(box)] = (row_index, col_index)
 
     return [
-        Box(x=box.x, y=box.y, w=box.w, h=box.h, row=row_col_by_box[id(box)][0], col=row_col_by_box[id(box)][1], score=box.score)
+        Box(
+            x=box.x,
+            y=box.y,
+            w=box.w,
+            h=box.h,
+            row=row_col_by_box[id(box)][0],
+            col=row_col_by_box[id(box)][1],
+            score=box.score,
+            border_width=box.border_width,
+            content_x=box.content_x,
+            content_y=box.content_y,
+            content_w=box.content_w,
+            content_h=box.content_h,
+        )
         for box in boxes
     ]

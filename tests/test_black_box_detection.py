@@ -2,6 +2,7 @@ import unittest
 
 from PIL import Image, ImageDraw
 
+from grid_cutter.cropper import crop_image
 from grid_cutter.detector import detect_black_boxes
 
 
@@ -22,9 +23,11 @@ class BlackBoxDetectionTests(unittest.TestCase):
 
         self.assertEqual(len(boxes), 4)
         self.assertEqual([(box.row, box.col) for box in boxes], [(1, 1), (1, 2), (2, 1), (2, 2)])
-        self.assertEqual((boxes[0].x, boxes[0].y), (28, 28))
-        self.assertGreaterEqual(boxes[0].w, 110)
-        self.assertGreaterEqual(boxes[0].h, 70)
+        self.assertEqual((boxes[0].x, boxes[0].y), (20, 20))
+        self.assertGreaterEqual(boxes[0].border_width, 5)
+        self.assertEqual((boxes[0].content_x, boxes[0].content_y), (34, 34))
+        self.assertGreater(crop_image(image, boxes[0], include_border=True).width, crop_image(image, boxes[0]).width)
+        self.assertGreater(crop_image(image, boxes[0], include_border=True).height, crop_image(image, boxes[0]).height)
 
     def test_detects_shared_grid_lines_as_cells(self):
         image = Image.new("RGB", (300, 200), "white")
@@ -38,6 +41,8 @@ class BlackBoxDetectionTests(unittest.TestCase):
 
         self.assertEqual(len(boxes), 6)
         self.assertEqual([(box.row, box.col) for box in boxes], [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)])
+        self.assertGreaterEqual(boxes[0].border_width, 4)
+        self.assertGreater(crop_image(image, boxes[0], include_border=True).width, crop_image(image, boxes[0]).width)
 
     def test_detects_thick_black_gutters_between_panels(self):
         image = Image.new("RGB", (360, 360), "black")

@@ -32,6 +32,7 @@ class GridCutterApp:
         self.rows_var = tk.StringVar(value="3")
         self.cols_var = tk.StringVar(value="3")
         self.padding_var = tk.StringVar(value="6")
+        self.manual_controls: list[tk.Widget] = []
 
         self._build_layout()
 
@@ -53,21 +54,38 @@ class GridCutterApp:
         controls.grid(row=1, column=0, sticky="ew")
         controls.columnconfigure(10, weight=1)
 
-        ttk.Label(controls, text="行数").grid(row=0, column=0, sticky="w")
-        ttk.Spinbox(controls, from_=1, to=20, width=5, textvariable=self.rows_var).grid(row=0, column=1, sticky="w", padx=(4, 12))
+        rows_label = ttk.Label(controls, text="行数")
+        rows_label.grid(row=0, column=0, sticky="w")
+        rows_spinbox = ttk.Spinbox(controls, from_=1, to=20, width=5, textvariable=self.rows_var)
+        rows_spinbox.grid(row=0, column=1, sticky="w", padx=(4, 12))
 
-        ttk.Label(controls, text="列数").grid(row=0, column=2, sticky="w")
-        ttk.Spinbox(controls, from_=1, to=20, width=5, textvariable=self.cols_var).grid(row=0, column=3, sticky="w", padx=(4, 12))
+        cols_label = ttk.Label(controls, text="列数")
+        cols_label.grid(row=0, column=2, sticky="w")
+        cols_spinbox = ttk.Spinbox(controls, from_=1, to=20, width=5, textvariable=self.cols_var)
+        cols_spinbox.grid(row=0, column=3, sticky="w", padx=(4, 12))
 
-        ttk.Label(controls, text="内缩").grid(row=0, column=4, sticky="w")
-        ttk.Spinbox(controls, from_=0, to=100, width=5, textvariable=self.padding_var).grid(row=0, column=5, sticky="w", padx=(4, 12))
+        padding_label = ttk.Label(controls, text="内缩")
+        padding_label.grid(row=0, column=4, sticky="w")
+        padding_spinbox = ttk.Spinbox(controls, from_=0, to=100, width=5, textvariable=self.padding_var)
+        padding_spinbox.grid(row=0, column=5, sticky="w", padx=(4, 12))
 
         ttk.Button(controls, text="自动识别黑框", command=self.preview_auto_boxes).grid(row=0, column=6, sticky="w", padx=(0, 8))
-        ttk.Button(controls, text="手动行列预览", command=self.preview_fixed_grid).grid(row=0, column=7, sticky="w", padx=(0, 8))
+        manual_preview_button = ttk.Button(controls, text="手动行列预览", command=self.preview_fixed_grid)
+        manual_preview_button.grid(row=0, column=7, sticky="w", padx=(0, 8))
         ttk.Button(controls, text="选择输出文件夹", command=self.select_output_dir).grid(row=0, column=8, sticky="w", padx=(0, 8))
         ttk.Button(controls, text="导出 PNG", command=self.export_png).grid(row=0, column=9, sticky="w")
 
         ttk.Label(controls, textvariable=self.output_dir_var, anchor="w").grid(row=0, column=10, sticky="ew", padx=(12, 0))
+        self.manual_controls = [
+            rows_label,
+            rows_spinbox,
+            cols_label,
+            cols_spinbox,
+            padding_label,
+            padding_spinbox,
+            manual_preview_button,
+        ]
+        self._hide_manual_controls()
 
         preview_frame = ttk.Frame(self.root, padding=(12, 0, 12, 8))
         preview_frame.grid(row=2, column=0, sticky="nsew")
@@ -128,11 +146,12 @@ class GridCutterApp:
         self.preview_canvas.create_image(x, y, image=self.preview_photo, anchor="center")
         self._draw_boxes()
 
-    def select_output_dir(self) -> None:
+    def select_output_dir(self) -> bool:
         selected = filedialog.askdirectory(title="选择输出文件夹")
         if not selected:
-            return
+            return False
         self.output_dir_var.set(selected)
+        return True
 
     def preview_auto_boxes(self) -> None:
         if self.loaded_image is None:
@@ -148,8 +167,10 @@ class GridCutterApp:
 
         self._draw_preview(self.loaded_image)
         if self.detected_boxes:
+            self._hide_manual_controls()
             self.status_var.set(f"自动识别完成：找到 {len(self.detected_boxes)} 个区域。导出前会请你确认红框是否正确。")
         else:
+            self._show_manual_controls()
             self.status_var.set("没有自动识别到黑色框。请填写行数和列数，再点“手动行列预览”。")
 
     def preview_fixed_grid(self) -> None:
@@ -183,14 +204,17 @@ class GridCutterApp:
 
         output_dir = self.output_dir_var.get()
         if output_dir == "尚未选择输出文件夹。":
-            self.status_var.set("请先选择输出文件夹。")
-            return
+            if not self.select_output_dir():
+                self.status_var.set("已取消导出。请先选择输出文件夹。")
+                return
+            output_dir = self.output_dir_var.get()
 
         confirmed = messagebox.askyesno(
             title="确认切图区域",
             message=f"当前红框共 {len(self.detected_boxes)} 个区域。\n这些区域正确吗？",
         )
         if not confirmed:
+            self._show_manual_controls()
             self.status_var.set("已取消导出。请填写正确的行数和列数，再点“手动行列预览”。")
             return
 
@@ -204,6 +228,14 @@ class GridCutterApp:
         cols = int(self.cols_var.get())
         padding = int(self.padding_var.get())
         return rows, cols, padding
+
+    def _hide_manual_controls(self) -> None:
+        for widget in self.manual_controls:
+            widget.grid_remove()
+
+    def _show_manual_controls(self) -> None:
+        for widget in self.manual_controls:
+            widget.grid()
 
     def _draw_boxes(self) -> None:
         if not self.detected_boxes:

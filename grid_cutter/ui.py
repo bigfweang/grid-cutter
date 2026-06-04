@@ -169,7 +169,7 @@ class GridCutterApp:
 
         base_name = Path(self.loaded_image.filename).stem
         crops = crop_all(self.loaded_image.image, self.detected_boxes)
-        exported = export_crops(crops, output_dir=output_dir, base_name=base_name)
+        exported = export_crops(crops, boxes=self.detected_boxes, output_dir=output_dir, base_name=base_name)
         self.status_var.set(f"Export complete: {len(exported)} PNG files saved to {Path(output_dir) / base_name}.")
 
     def _read_grid_settings(self) -> tuple[int, int, int]:

@@ -7,6 +7,7 @@ from PIL import Image
 from grid_cutter.cropper import crop_all
 from grid_cutter.detector import detect_fixed_grid
 from grid_cutter.exporter import export_crops
+from grid_cutter.models import Box
 from grid_cutter.sorting import sort_boxes_reading_order
 
 
@@ -27,20 +28,58 @@ class FixedGridExportTests(unittest.TestCase):
 
         self.assertEqual([(box.row, box.col) for box in sorted_boxes], [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)])
 
-    def test_exports_crops_to_base_name_folder_with_numbered_png_files(self):
+    def test_exports_crops_to_base_name_folder_with_row_column_png_files(self):
         source_image = Image.new("RGB", (300, 200), "white")
         boxes = detect_fixed_grid(width=300, height=200, rows=2, cols=3, padding=5)
         crops = crop_all(source_image, boxes)
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            exported = export_crops(crops, output_dir=Path(temp_dir), base_name="sample_grid")
+            exported = export_crops(crops, boxes=boxes, output_dir=Path(temp_dir), base_name="sample_grid")
 
             self.assertEqual(len(exported), 6)
-            self.assertEqual(exported[0].name, "sample_grid_001.png")
-            self.assertEqual(exported[-1].name, "sample_grid_006.png")
-            self.assertTrue((Path(temp_dir) / "sample_grid" / "sample_grid_001.png").exists())
+            self.assertEqual(exported[0].name, "r01_c01.png")
+            self.assertEqual(exported[-1].name, "r02_c03.png")
+            self.assertTrue((Path(temp_dir) / "sample_grid" / "r01_c01.png").exists())
             with Image.open(exported[0]) as exported_image:
                 self.assertEqual(exported_image.size, (90, 90))
+
+    def test_export_sorts_boxes_before_writing_row_column_files(self):
+        source_image = Image.new("RGB", (300, 200), "white")
+        boxes = detect_fixed_grid(width=300, height=200, rows=2, cols=3, padding=0)
+        crops = crop_all(source_image, boxes)
+        shuffled_indexes = [4, 2, 0, 5, 1, 3]
+        shuffled_boxes = [boxes[index] for index in shuffled_indexes]
+        shuffled_crops = [crops[index] for index in shuffled_indexes]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            exported = export_crops(shuffled_crops, boxes=shuffled_boxes, output_dir=Path(temp_dir), base_name="sample_grid")
+
+            self.assertEqual([path.name for path in exported], [
+                "r01_c01.png",
+                "r01_c02.png",
+                "r01_c03.png",
+                "r02_c01.png",
+                "r02_c02.png",
+                "r02_c03.png",
+            ])
+
+    def test_export_infers_row_column_names_when_boxes_do_not_have_grid_metadata(self):
+        source_image = Image.new("RGB", (300, 200), "white")
+        boxes = [
+            Box(x=100, y=0, w=100, h=100),
+            Box(x=0, y=100, w=100, h=100),
+            Box(x=0, y=0, w=100, h=100),
+        ]
+        crops = crop_all(source_image, boxes)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            exported = export_crops(crops, boxes=boxes, output_dir=Path(temp_dir), base_name="sample_grid")
+
+            self.assertEqual([path.name for path in exported], [
+                "r01_c01.png",
+                "r01_c02.png",
+                "r02_c01.png",
+            ])
 
 
 if __name__ == "__main__":

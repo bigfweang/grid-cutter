@@ -57,9 +57,10 @@ D:/output/cat_grid/
 The filenames use simple numbering:
 
 ```text
-cat_grid_001.png
-cat_grid_002.png
-cat_grid_003.png
+r01_c01.png
+r01_c02.png
+r01_c03.png
+r02_c01.png
 ```
 
 ## Development Checks

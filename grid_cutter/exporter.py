@@ -2,15 +2,54 @@ from pathlib import Path
 
 from PIL import Image
 
+from grid_cutter.models import Box
+from grid_cutter.sorting import sort_boxes_reading_order
 
-def export_crops(crops: list[Image.Image], output_dir: str | Path, base_name: str) -> list[Path]:
+
+def export_crops(crops: list[Image.Image], boxes: list[Box], output_dir: str | Path, base_name: str) -> list[Path]:
+    if len(crops) != len(boxes):
+        raise ValueError("Crops and boxes must have the same length.")
+
     target_dir = Path(output_dir) / base_name
     target_dir.mkdir(parents=True, exist_ok=True)
 
+    ordered_boxes = sort_boxes_reading_order(boxes)
+    row_cols = _box_row_cols(ordered_boxes)
+    crop_by_box = {id(box): crop for crop, box in zip(crops, boxes)}
+
     exported: list[Path] = []
-    for index, crop in enumerate(crops, start=1):
-        path = target_dir / f"{base_name}_{index:03d}.png"
+    for box, (row, col) in zip(ordered_boxes, row_cols):
+        crop = crop_by_box[id(box)]
+        path = target_dir / f"r{row:02d}_c{col:02d}.png"
         crop.save(path, format="PNG")
         exported.append(path)
 
     return exported
+
+
+def _box_row_cols(boxes: list[Box]) -> list[tuple[int, int]]:
+    if all(box.row is not None and box.col is not None for box in boxes):
+        return [(box.row or 0, box.col or 0) for box in boxes]
+
+    if not boxes:
+        return []
+
+    average_height = sum(box.h for box in boxes) / len(boxes)
+    row_tolerance = max(1, average_height * 0.3)
+    rows: list[list[Box]] = []
+
+    for box in boxes:
+        for row in rows:
+            row_y = sum(existing.y for existing in row) / len(row)
+            if abs(box.y - row_y) <= row_tolerance:
+                row.append(box)
+                break
+        else:
+            rows.append([box])
+
+    row_col_by_box: dict[int, tuple[int, int]] = {}
+    for row_index, row in enumerate(rows, start=1):
+        for col_index, box in enumerate(sorted(row, key=lambda item: item.x), start=1):
+            row_col_by_box[id(box)] = (row_index, col_index)
+
+    return [row_col_by_box[id(box)] for box in boxes]

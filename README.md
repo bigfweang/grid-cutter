@@ -29,6 +29,16 @@ pip install -r requirements.txt
 
 ## Run
 
+Windows 正常使用时，直接双击项目根目录里的：
+
+```text
+启动 Grid Cutter.bat
+```
+
+不要直接双击 `main.py`。它只是代码入口，不会准备当前本地环境需要的 Tkinter 运行路径。
+
+开发时，如果已经安装 Python 和依赖，也可以运行：
+
 ```powershell
 python main.py
 ```

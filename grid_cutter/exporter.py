@@ -6,9 +6,18 @@ from grid_cutter.models import Box
 from grid_cutter.sorting import sort_boxes_reading_order
 
 
-def export_crops(crops: list[Image.Image], boxes: list[Box], output_dir: str | Path, base_name: str) -> list[Path]:
+def export_crops(
+    crops: list[Image.Image],
+    boxes: list[Box],
+    output_dir: str | Path,
+    base_name: str,
+    filename_prefix: str = "",
+    naming_mode: str = "position",
+) -> list[Path]:
     if len(crops) != len(boxes):
         raise ValueError("Crops and boxes must have the same length.")
+    if naming_mode not in {"position", "sequence"}:
+        raise ValueError("Naming mode must be 'position' or 'sequence'.")
 
     target_dir = Path(output_dir) / base_name
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -16,15 +25,39 @@ def export_crops(crops: list[Image.Image], boxes: list[Box], output_dir: str | P
     ordered_boxes = sort_boxes_reading_order(boxes)
     row_cols = _box_row_cols(ordered_boxes)
     crop_by_box = {id(box): crop for crop, box in zip(crops, boxes)}
+    prefix = _safe_filename_prefix(filename_prefix)
+    if naming_mode == "sequence" and not prefix:
+        prefix = _safe_filename_prefix(base_name) or "frame"
 
     exported: list[Path] = []
-    for box, (row, col) in zip(ordered_boxes, row_cols):
+    for index, (box, (row, col)) in enumerate(zip(ordered_boxes, row_cols), start=1):
         crop = crop_by_box[id(box)]
-        path = target_dir / f"r{row:02d}_c{col:02d}.png"
+        path = target_dir / _export_filename(
+            row=row,
+            col=col,
+            index=index,
+            prefix=prefix,
+            naming_mode=naming_mode,
+        )
         crop.save(path, format="PNG")
         exported.append(path)
 
     return exported
+
+
+def _export_filename(row: int, col: int, index: int, prefix: str, naming_mode: str) -> str:
+    if naming_mode == "sequence":
+        return f"{prefix}_{index:04d}.png"
+
+    position_name = f"r{row:02d}_c{col:02d}"
+    if prefix:
+        return f"{prefix}_{position_name}.png"
+    return f"{position_name}.png"
+
+
+def _safe_filename_prefix(prefix: str) -> str:
+    cleaned = "".join(char if char.isalnum() or char in {"-", "_"} else "_" for char in prefix.strip())
+    return cleaned.strip("._ ")
 
 
 def _box_row_cols(boxes: list[Box]) -> list[tuple[int, int]]:

@@ -34,6 +34,8 @@ class GridCutterApp:
         self.cols_var = tk.StringVar(value="3")
         self.padding_var = tk.StringVar(value="6")
         self.border_mode_var = tk.StringVar(value="include")
+        self.filename_prefix_var = tk.StringVar(value="")
+        self.naming_mode_var = tk.StringVar(value="position")
         self.manual_controls: list[tk.Widget] = []
         self.border_controls: list[tk.Widget] = []
 
@@ -55,7 +57,7 @@ class GridCutterApp:
 
         controls = ttk.Frame(self.root, padding=(12, 0, 12, 8))
         controls.grid(row=1, column=0, sticky="ew")
-        controls.columnconfigure(13, weight=1)
+        controls.columnconfigure(17, weight=1)
 
         rows_label = ttk.Label(controls, text="行数")
         rows_label.grid(row=0, column=0, sticky="w")
@@ -78,14 +80,19 @@ class GridCutterApp:
         ttk.Button(controls, text="选择输出文件夹", command=self.select_output_dir).grid(row=0, column=8, sticky="w", padx=(0, 8))
         ttk.Button(controls, text="导出 PNG", command=self.export_png).grid(row=0, column=9, sticky="w")
 
-        border_label = ttk.Label(controls, text="边框")
-        border_label.grid(row=0, column=10, sticky="w", padx=(4, 4))
-        include_border_radio = ttk.Radiobutton(controls, text="保留", value="include", variable=self.border_mode_var)
-        include_border_radio.grid(row=0, column=11, sticky="w")
-        exclude_border_radio = ttk.Radiobutton(controls, text="去掉", value="exclude", variable=self.border_mode_var)
-        exclude_border_radio.grid(row=0, column=12, sticky="w", padx=(0, 8))
+        ttk.Label(controls, text="前缀").grid(row=0, column=10, sticky="w", padx=(4, 4))
+        ttk.Entry(controls, width=14, textvariable=self.filename_prefix_var).grid(row=0, column=11, sticky="w", padx=(0, 8))
+        ttk.Radiobutton(controls, text="位置", value="position", variable=self.naming_mode_var).grid(row=0, column=12, sticky="w")
+        ttk.Radiobutton(controls, text="序列", value="sequence", variable=self.naming_mode_var).grid(row=0, column=13, sticky="w", padx=(0, 8))
 
-        ttk.Label(controls, textvariable=self.output_dir_var, anchor="w").grid(row=0, column=13, sticky="ew", padx=(12, 0))
+        border_label = ttk.Label(controls, text="边框")
+        border_label.grid(row=0, column=14, sticky="w", padx=(4, 4))
+        include_border_radio = ttk.Radiobutton(controls, text="保留", value="include", variable=self.border_mode_var)
+        include_border_radio.grid(row=0, column=15, sticky="w")
+        exclude_border_radio = ttk.Radiobutton(controls, text="去掉", value="exclude", variable=self.border_mode_var)
+        exclude_border_radio.grid(row=0, column=16, sticky="w", padx=(0, 8))
+
+        ttk.Label(controls, textvariable=self.output_dir_var, anchor="w").grid(row=0, column=17, sticky="ew", padx=(12, 0))
         self.manual_controls = [
             rows_label,
             rows_spinbox,
@@ -267,7 +274,14 @@ class GridCutterApp:
         base_name = Path(self.loaded_image.filename).stem
         include_border = self.border_mode_var.get() == "include"
         crops = crop_all(self.loaded_image.image, self.detected_boxes, include_border=include_border)
-        exported = export_crops(crops, boxes=self.detected_boxes, output_dir=output_dir, base_name=base_name)
+        exported = export_crops(
+            crops,
+            boxes=self.detected_boxes,
+            output_dir=output_dir,
+            base_name=base_name,
+            filename_prefix=self.filename_prefix_var.get(),
+            naming_mode=self.naming_mode_var.get(),
+        )
         self.status_var.set(f"导出完成：{len(exported)} 张 PNG 已保存到 {Path(output_dir) / base_name}。")
 
     def _read_grid_settings(self) -> tuple[int, int, int]:

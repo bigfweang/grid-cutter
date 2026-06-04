@@ -43,6 +43,66 @@ class FixedGridExportTests(unittest.TestCase):
             with Image.open(exported[0]) as exported_image:
                 self.assertEqual(exported_image.size, (90, 90))
 
+    def test_exports_position_files_with_optional_user_prefix(self):
+        source_image = Image.new("RGB", (300, 200), "white")
+        boxes = detect_fixed_grid(width=300, height=200, rows=2, cols=3, padding=5)
+        crops = crop_all(source_image, boxes)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            exported = export_crops(
+                crops,
+                boxes=boxes,
+                output_dir=Path(temp_dir),
+                base_name="sample_grid",
+                filename_prefix="walk",
+            )
+
+            self.assertEqual(exported[0].name, "walk_r01_c01.png")
+            self.assertEqual(exported[-1].name, "walk_r02_c03.png")
+
+    def test_exports_sequence_files_for_animation_workflows(self):
+        source_image = Image.new("RGB", (300, 200), "white")
+        boxes = detect_fixed_grid(width=300, height=200, rows=2, cols=3, padding=0)
+        crops = crop_all(source_image, boxes)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            exported = export_crops(
+                crops,
+                boxes=boxes,
+                output_dir=Path(temp_dir),
+                base_name="sample_grid",
+                filename_prefix="walk",
+                naming_mode="sequence",
+            )
+
+            self.assertEqual([path.name for path in exported], [
+                "walk_0001.png",
+                "walk_0002.png",
+                "walk_0003.png",
+                "walk_0004.png",
+                "walk_0005.png",
+                "walk_0006.png",
+            ])
+
+    def test_sequence_files_default_to_base_name_when_prefix_is_empty(self):
+        source_image = Image.new("RGB", (300, 200), "white")
+        boxes = detect_fixed_grid(width=300, height=200, rows=1, cols=2, padding=0)
+        crops = crop_all(source_image, boxes)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            exported = export_crops(
+                crops,
+                boxes=boxes,
+                output_dir=Path(temp_dir),
+                base_name="sample grid",
+                naming_mode="sequence",
+            )
+
+            self.assertEqual([path.name for path in exported], [
+                "sample_grid_0001.png",
+                "sample_grid_0002.png",
+            ])
+
     def test_export_sorts_boxes_before_writing_row_column_files(self):
         source_image = Image.new("RGB", (300, 200), "white")
         boxes = detect_fixed_grid(width=300, height=200, rows=2, cols=3, padding=0)

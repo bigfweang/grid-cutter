@@ -15,6 +15,7 @@ The app currently supports the first automatic export workflow:
 - show a scaled image preview with row/column crop labels
 - estimate the detected black border width
 - export with the black border kept or removed
+- export with row/column names or animation-friendly sequence names
 - confirm whether the red crop regions are correct before export
 - select an output folder
 - export PNG files
@@ -57,9 +58,10 @@ python main.py
 1. Select an image.
 2. Grid Cutter automatically detects crop regions and previews the red crop regions.
 3. Choose whether exported crops should keep or remove the detected black border.
-4. Select an output folder.
-5. Click `Export PNG`.
-6. Confirm that the red crop regions are correct.
+4. Optionally enter a filename prefix and choose `Position` or `Sequence` naming.
+5. Select an output folder.
+6. Click `Export PNG`.
+7. Confirm that the red crop regions are correct.
 
 If the red crop regions are wrong:
 
@@ -81,6 +83,21 @@ r01_c01.png
 r01_c02.png
 r01_c03.png
 r02_c01.png
+```
+
+If the prefix is `walk`, position naming exports:
+
+```text
+walk_r01_c01.png
+walk_r01_c02.png
+```
+
+Sequence naming is useful for animation frames:
+
+```text
+walk_0001.png
+walk_0002.png
+walk_0003.png
 ```
 
 ## Development Checks

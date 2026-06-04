@@ -10,7 +10,7 @@ The app currently supports the first automatic export workflow:
 
 - open the app
 - select a local image
-- automatically detect black frames and shared grid lines
+- automatically detect black frames, including thin 1 px borders and shared grid lines
 - show filename, dimensions, and format
 - show a scaled image preview with row/column crop labels
 - estimate the detected black border width

@@ -60,6 +60,29 @@ class BlackBoxDetectionTests(unittest.TestCase):
         self.assertEqual((boxes[0].row, boxes[0].col), (1, 1))
         self.assertEqual((boxes[-1].row, boxes[-1].col), (3, 3))
 
+    def test_detects_mixed_one_three_and_five_pixel_frames_and_crops_them(self):
+        image = Image.new("RGB", (460, 220), "white")
+        draw = ImageDraw.Draw(image)
+        frames = [
+            ((20, 20, 120, 120), 1),
+            ((160, 30, 290, 150), 3),
+            ((330, 40, 440, 200), 5),
+        ]
+        for frame, width in frames:
+            draw.rectangle(frame, outline="black", width=width)
+            left, top, right, bottom = frame
+            draw.rectangle((left + 25, top + 25, right - 25, bottom - 25), fill=(0, 60, 140))
+
+        boxes = detect_black_boxes(image, padding=0)
+
+        self.assertEqual(len(boxes), 3)
+        self.assertEqual([box.border_width for box in boxes], [1, 3, 5])
+        for box in boxes:
+            with_border = crop_image(image, box, include_border=True)
+            without_border = crop_image(image, box, include_border=False)
+            self.assertGreater(with_border.width, without_border.width)
+            self.assertGreater(with_border.height, without_border.height)
+
     def test_ignores_small_black_marks(self):
         image = Image.new("RGB", (220, 160), "white")
         draw = ImageDraw.Draw(image)

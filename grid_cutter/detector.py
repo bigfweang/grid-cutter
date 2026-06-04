@@ -159,21 +159,23 @@ def _flood_fill_dark_component(
 
 def _looks_like_frame(component_mask: np.ndarray) -> bool:
     height, width = component_mask.shape
-    edge_thickness = max(2, min(8, min(width, height) // 25))
+    edge_thickness = max(1, min(8, min(width, height) // 80))
 
     top_density = component_mask[:edge_thickness, :].mean()
     bottom_density = component_mask[-edge_thickness:, :].mean()
     left_density = component_mask[:, :edge_thickness].mean()
     right_density = component_mask[:, -edge_thickness:].mean()
 
-    if min(top_density, bottom_density, left_density, right_density) < 0.45:
+    edge_density = min(top_density, bottom_density, left_density, right_density)
+    if edge_density < 0.45:
         return False
 
     if width <= edge_thickness * 2 or height <= edge_thickness * 2:
         return False
 
     inner = component_mask[edge_thickness:-edge_thickness, edge_thickness:-edge_thickness]
-    return inner.mean() < 0.35
+    inner_density = inner.mean()
+    return inner_density < 0.75 and edge_density >= inner_density + 0.2
 
 
 def _detect_line_grid(

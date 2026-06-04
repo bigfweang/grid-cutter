@@ -6,18 +6,18 @@ Version 1 is local-only. It does not upload images, use cloud processing, or rel
 
 ## Current Slice
 
-The app currently supports the first export workflow:
+The app currently supports the first automatic export workflow:
 
 - open the app
 - select a local image
+- automatically detect black frames and shared grid lines
 - show filename, dimensions, and format
-- show a scaled image preview
-- set rows, columns, and padding for `Fixed Grid`
-- preview numbered crop regions
+- show a scaled image preview with row/column crop labels
+- confirm whether the red crop regions are correct before export
 - select an output folder
 - export PNG files
 
-Automatic detection modes will be added in later slices.
+If automatic detection is wrong, use the row/column controls as the manual `Fixed Grid` fallback.
 
 ## Install
 
@@ -40,13 +40,20 @@ python main.py
 - JPEG
 - WEBP
 
-## Fixed Grid Export
+## Export Workflow
 
 1. Select an image.
+2. Grid Cutter automatically detects black frames and previews the red crop regions.
+3. Select an output folder.
+4. Click `Export PNG`.
+5. Confirm that the red crop regions are correct.
+
+If the red crop regions are wrong:
+
+1. Cancel the export confirmation.
 2. Set `Rows`, `Columns`, and `Padding`.
 3. Click `Preview Fixed Grid`.
-4. Select an output folder.
-5. Click `Export PNG`.
+4. Click `Export PNG` again.
 
 If the input image is `cat_grid.png` and the output folder is `D:/output`, files are saved to:
 
@@ -54,7 +61,7 @@ If the input image is `cat_grid.png` and the output folder is `D:/output`, files
 D:/output/cat_grid/
 ```
 
-The filenames use simple numbering:
+The filenames use row/column naming:
 
 ```text
 r01_c01.png

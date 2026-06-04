@@ -1,5 +1,43 @@
+from PIL import Image
+import numpy as np
+
 from grid_cutter.models import Box
 from grid_cutter.sorting import sort_boxes_reading_order
+
+
+def detect_black_boxes(
+    image: Image.Image,
+    black_threshold: int = 60,
+    min_width: int = 80,
+    min_height: int = 80,
+    min_area: int = 5000,
+    padding: int = 6,
+) -> list[Box]:
+    if padding < 0:
+        raise ValueError("Padding must be zero or greater.")
+    if min_width <= 0 or min_height <= 0 or min_area <= 0:
+        raise ValueError("Minimum size settings must be greater than zero.")
+
+    grayscale = image.convert("L")
+    mask = np.array(grayscale) <= black_threshold
+
+    component_boxes = _detect_closed_frame_components(
+        mask=mask,
+        min_width=min_width,
+        min_height=min_height,
+        min_area=min_area,
+        padding=padding,
+    )
+    line_boxes = _detect_line_grid(
+        mask=mask,
+        min_width=min_width,
+        min_height=min_height,
+        min_area=min_area,
+        padding=padding,
+    )
+
+    boxes = line_boxes if len(line_boxes) > len(component_boxes) else component_boxes
+    return _assign_row_cols(sort_boxes_reading_order(boxes))
 
 
 def detect_fixed_grid(width: int, height: int, rows: int, cols: int, padding: int = 0) -> list[Box]:
@@ -37,3 +75,180 @@ def detect_fixed_grid(width: int, height: int, rows: int, cols: int, padding: in
 
     return sort_boxes_reading_order(boxes)
 
+
+def _detect_closed_frame_components(
+    mask: np.ndarray,
+    min_width: int,
+    min_height: int,
+    min_area: int,
+    padding: int,
+) -> list[Box]:
+    height, width = mask.shape
+    visited = np.zeros(mask.shape, dtype=bool)
+    boxes: list[Box] = []
+
+    for start_y in range(height):
+        for start_x in range(width):
+            if visited[start_y, start_x] or not mask[start_y, start_x]:
+                continue
+
+            min_x, max_x, min_y, max_y, pixel_count = _flood_fill_dark_component(
+                mask=mask,
+                visited=visited,
+                start_x=start_x,
+                start_y=start_y,
+            )
+            raw_w = max_x - min_x + 1
+            raw_h = max_y - min_y + 1
+            raw_area = raw_w * raw_h
+
+            if raw_w < min_width or raw_h < min_height or raw_area < min_area:
+                continue
+            if pixel_count > raw_area * 0.65:
+                continue
+            if not _looks_like_frame(mask[min_y : max_y + 1, min_x : max_x + 1]):
+                continue
+
+            box = _inset_box(min_x, min_y, max_x + 1, max_y + 1, padding)
+            if box is not None:
+                boxes.append(box)
+
+    return boxes
+
+
+def _flood_fill_dark_component(
+    mask: np.ndarray,
+    visited: np.ndarray,
+    start_x: int,
+    start_y: int,
+) -> tuple[int, int, int, int, int]:
+    stack = [(start_x, start_y)]
+    visited[start_y, start_x] = True
+    min_x = max_x = start_x
+    min_y = max_y = start_y
+    pixel_count = 0
+
+    while stack:
+        x, y = stack.pop()
+        pixel_count += 1
+        min_x = min(min_x, x)
+        max_x = max(max_x, x)
+        min_y = min(min_y, y)
+        max_y = max(max_y, y)
+
+        for next_x, next_y in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if (
+                0 <= next_x < mask.shape[1]
+                and 0 <= next_y < mask.shape[0]
+                and not visited[next_y, next_x]
+                and mask[next_y, next_x]
+            ):
+                visited[next_y, next_x] = True
+                stack.append((next_x, next_y))
+
+    return min_x, max_x, min_y, max_y, pixel_count
+
+
+def _looks_like_frame(component_mask: np.ndarray) -> bool:
+    height, width = component_mask.shape
+    edge_thickness = max(2, min(8, min(width, height) // 25))
+
+    top_density = component_mask[:edge_thickness, :].mean()
+    bottom_density = component_mask[-edge_thickness:, :].mean()
+    left_density = component_mask[:, :edge_thickness].mean()
+    right_density = component_mask[:, -edge_thickness:].mean()
+
+    if min(top_density, bottom_density, left_density, right_density) < 0.45:
+        return False
+
+    if width <= edge_thickness * 2 or height <= edge_thickness * 2:
+        return False
+
+    inner = component_mask[edge_thickness:-edge_thickness, edge_thickness:-edge_thickness]
+    return inner.mean() < 0.35
+
+
+def _detect_line_grid(
+    mask: np.ndarray,
+    min_width: int,
+    min_height: int,
+    min_area: int,
+    padding: int,
+) -> list[Box]:
+    horizontal_bands = _line_bands(mask.mean(axis=1), threshold=0.85)
+    vertical_bands = _line_bands(mask.mean(axis=0), threshold=0.85)
+
+    if len(horizontal_bands) < 2 or len(vertical_bands) < 2:
+        return []
+
+    boxes: list[Box] = []
+    for row_index in range(len(horizontal_bands) - 1):
+        top = horizontal_bands[row_index][1] + 1
+        bottom = horizontal_bands[row_index + 1][0]
+        for col_index in range(len(vertical_bands) - 1):
+            left = vertical_bands[col_index][1] + 1
+            right = vertical_bands[col_index + 1][0]
+            box = _inset_box(left, top, right, bottom, padding)
+            if box is None:
+                continue
+            if box.w < min_width or box.h < min_height or box.w * box.h < min_area:
+                continue
+            boxes.append(box)
+
+    return boxes
+
+
+def _line_bands(strengths: np.ndarray, threshold: float) -> list[tuple[int, int]]:
+    indexes = np.flatnonzero(strengths >= threshold)
+    if len(indexes) == 0:
+        return []
+
+    bands: list[tuple[int, int]] = []
+    start = previous = int(indexes[0])
+    for value in indexes[1:]:
+        current = int(value)
+        if current == previous + 1:
+            previous = current
+            continue
+        bands.append((start, previous))
+        start = previous = current
+    bands.append((start, previous))
+    return bands
+
+
+def _inset_box(left: int, top: int, right: int, bottom: int, padding: int) -> Box | None:
+    x1 = left + padding
+    y1 = top + padding
+    x2 = right - padding
+    y2 = bottom - padding
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return Box(x=x1, y=y1, w=x2 - x1, h=y2 - y1)
+
+
+def _assign_row_cols(boxes: list[Box]) -> list[Box]:
+    if not boxes:
+        return []
+
+    average_height = sum(box.h for box in boxes) / len(boxes)
+    row_tolerance = max(1, average_height * 0.3)
+    rows: list[list[Box]] = []
+
+    for box in boxes:
+        for row in rows:
+            row_y = sum(existing.y for existing in row) / len(row)
+            if abs(box.y - row_y) <= row_tolerance:
+                row.append(box)
+                break
+        else:
+            rows.append([box])
+
+    row_col_by_box: dict[int, tuple[int, int]] = {}
+    for row_index, row in enumerate(rows, start=1):
+        for col_index, box in enumerate(sorted(row, key=lambda item: item.x), start=1):
+            row_col_by_box[id(box)] = (row_index, col_index)
+
+    return [
+        Box(x=box.x, y=box.y, w=box.w, h=box.h, row=row_col_by_box[id(box)][0], col=row_col_by_box[id(box)][1], score=box.score)
+        for box in boxes
+    ]

@@ -20,4 +20,5 @@ Fetch the relevant GitHub issue, including labels and comments.
 
 ## Project-Specific Notes
 
-This project started from the Grid Cutter development document in the repository root. Treat that document and `CONTEXT.md` as the source of product intent until issues and PRDs are created.
+This project started from `Grid Cutter 开发文档.docx`. Treat that document and `CONTEXT.md` as the source of product intent until issues and PRDs are created.
+

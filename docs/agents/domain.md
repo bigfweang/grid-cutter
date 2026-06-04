@@ -31,3 +31,4 @@ Important terms include:
 ## ADR Rules
 
 If an implementation choice contradicts an existing ADR, surface the conflict explicitly before proceeding.
+

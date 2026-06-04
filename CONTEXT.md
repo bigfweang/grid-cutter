@@ -108,3 +108,4 @@ If too many regions are detected, suggest:
 - increase `min_area`
 - lower `black_threshold`
 - increase `min_width` or `min_height`
+

@@ -17,3 +17,4 @@ Triage labels use the default five-role vocabulary. See `docs/agents/triage-labe
 ### Domain docs
 
 This repo uses a single-context domain docs layout. See `docs/agents/domain.md`.
+

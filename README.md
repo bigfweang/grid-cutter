@@ -16,6 +16,8 @@ The app currently supports the first automatic export workflow:
 - estimate the detected black border width
 - export with the black border kept or removed
 - export with row/column names or animation-friendly sequence names
+- optionally export rounded-corner PNG crops with transparent corners
+- drag an image onto the preview area when drag-and-drop support is installed
 - confirm whether the red crop regions are correct before export
 - select an output folder
 - export PNG files
@@ -56,12 +58,14 @@ python main.py
 ## Export Workflow
 
 1. Select an image.
+   You can also drag a supported image into the preview area.
 2. Grid Cutter automatically detects crop regions and previews the red crop regions.
 3. Choose whether exported crops should keep or remove the detected black border.
-4. Optionally enter a filename prefix and choose `Position` or `Sequence` naming.
-5. Select an output folder.
-6. Click `Export PNG`.
-7. Confirm that the red crop regions are correct.
+4. Optionally enable rounded corners and set a corner radius.
+5. Optionally enter a filename prefix and choose `Position` or `Sequence` naming.
+6. Select an output folder.
+7. Click `Export PNG`.
+8. Confirm that the red crop regions are correct.
 
 If the red crop regions are wrong:
 

@@ -14,6 +14,12 @@ from grid_cutter.models import Box
 PREVIEW_MAX_SIZE = (860, 560)
 PREVIEW_PADDING = 24
 
+try:
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+except ImportError:
+    DND_FILES = ""
+    TkinterDnD = None
+
 
 class GridCutterApp:
     def __init__(self, root: tk.Tk) -> None:
@@ -36,10 +42,13 @@ class GridCutterApp:
         self.border_mode_var = tk.StringVar(value="include")
         self.filename_prefix_var = tk.StringVar(value="")
         self.naming_mode_var = tk.StringVar(value="position")
+        self.rounded_corners_var = tk.BooleanVar(value=False)
+        self.corner_radius_var = tk.StringVar(value="16")
         self.manual_controls: list[tk.Widget] = []
         self.border_controls: list[tk.Widget] = []
 
         self._build_layout()
+        self._setup_drag_and_drop()
 
     def _build_layout(self) -> None:
         self.root.columnconfigure(0, weight=1)
@@ -57,7 +66,7 @@ class GridCutterApp:
 
         controls = ttk.Frame(self.root, padding=(12, 0, 12, 8))
         controls.grid(row=1, column=0, sticky="ew")
-        controls.columnconfigure(17, weight=1)
+        controls.columnconfigure(20, weight=1)
 
         rows_label = ttk.Label(controls, text="行数")
         rows_label.grid(row=0, column=0, sticky="w")
@@ -85,14 +94,18 @@ class GridCutterApp:
         ttk.Radiobutton(controls, text="位置", value="position", variable=self.naming_mode_var).grid(row=0, column=12, sticky="w")
         ttk.Radiobutton(controls, text="序列", value="sequence", variable=self.naming_mode_var).grid(row=0, column=13, sticky="w", padx=(0, 8))
 
-        border_label = ttk.Label(controls, text="边框")
-        border_label.grid(row=0, column=14, sticky="w", padx=(4, 4))
-        include_border_radio = ttk.Radiobutton(controls, text="保留", value="include", variable=self.border_mode_var)
-        include_border_radio.grid(row=0, column=15, sticky="w")
-        exclude_border_radio = ttk.Radiobutton(controls, text="去掉", value="exclude", variable=self.border_mode_var)
-        exclude_border_radio.grid(row=0, column=16, sticky="w", padx=(0, 8))
+        ttk.Checkbutton(controls, text="圆角", variable=self.rounded_corners_var).grid(row=0, column=14, sticky="w", padx=(4, 4))
+        ttk.Label(controls, text="半径").grid(row=0, column=15, sticky="w")
+        ttk.Spinbox(controls, from_=0, to=200, width=5, textvariable=self.corner_radius_var).grid(row=0, column=16, sticky="w", padx=(4, 8))
 
-        ttk.Label(controls, textvariable=self.output_dir_var, anchor="w").grid(row=0, column=17, sticky="ew", padx=(12, 0))
+        border_label = ttk.Label(controls, text="边框")
+        border_label.grid(row=0, column=17, sticky="w", padx=(4, 4))
+        include_border_radio = ttk.Radiobutton(controls, text="保留", value="include", variable=self.border_mode_var)
+        include_border_radio.grid(row=0, column=18, sticky="w")
+        exclude_border_radio = ttk.Radiobutton(controls, text="去掉", value="exclude", variable=self.border_mode_var)
+        exclude_border_radio.grid(row=0, column=19, sticky="w", padx=(0, 8))
+
+        ttk.Label(controls, textvariable=self.output_dir_var, anchor="w").grid(row=0, column=20, sticky="ew", padx=(12, 0))
         self.manual_controls = [
             rows_label,
             rows_spinbox,
@@ -155,6 +168,27 @@ class GridCutterApp:
         )
         self._draw_preview(loaded)
         self.preview_auto_boxes()
+
+    def _setup_drag_and_drop(self) -> None:
+        if not hasattr(self.root, "drop_target_register"):
+            return
+
+        for widget in (self.root, self.preview_canvas):
+            widget.drop_target_register(DND_FILES)
+            widget.dnd_bind("<<Drop>>", self._on_file_drop)
+
+    def _on_file_drop(self, event: tk.Event) -> None:
+        dropped_files = self.root.tk.splitlist(event.data)
+        if not dropped_files:
+            return
+
+        for dropped_file in dropped_files:
+            path = Path(dropped_file)
+            if path.suffix.lower() in SUPPORTED_IMAGE_EXTENSIONS:
+                self.load_image(path)
+                return
+
+        self.status_var.set("没有找到支持的图片文件。")
 
     def _draw_preview(self, loaded: LoadedImagePreview) -> None:
         self.preview_canvas.delete("all")
@@ -273,7 +307,13 @@ class GridCutterApp:
 
         base_name = Path(self.loaded_image.filename).stem
         include_border = self.border_mode_var.get() == "include"
-        crops = crop_all(self.loaded_image.image, self.detected_boxes, include_border=include_border)
+        crops = crop_all(
+            self.loaded_image.image,
+            self.detected_boxes,
+            include_border=include_border,
+            rounded_corners=self.rounded_corners_var.get(),
+            corner_radius=self._read_corner_radius(),
+        )
         exported = export_crops(
             crops,
             boxes=self.detected_boxes,
@@ -289,6 +329,9 @@ class GridCutterApp:
         cols = int(self.cols_var.get())
         padding = int(self.padding_var.get())
         return rows, cols, padding
+
+    def _read_corner_radius(self) -> int:
+        return max(0, int(self.corner_radius_var.get()))
 
     def _hide_manual_controls(self) -> None:
         for widget in self.manual_controls:
@@ -363,6 +406,6 @@ def _fit_preview_size(
 
 
 def run_app() -> None:
-    root = tk.Tk()
+    root = TkinterDnD.Tk() if TkinterDnD is not None else tk.Tk()
     GridCutterApp(root)
     root.mainloop()

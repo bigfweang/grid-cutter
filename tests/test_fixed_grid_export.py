@@ -103,6 +103,50 @@ class FixedGridExportTests(unittest.TestCase):
                 "sample_grid_0002.png",
             ])
 
+    def test_custom_filename_overrides_batch_naming_for_that_box(self):
+        source_image = Image.new("RGB", (300, 100), "white")
+        boxes = detect_fixed_grid(width=300, height=100, rows=1, cols=3, padding=0)
+        crops = crop_all(source_image, boxes)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            exported = export_crops(
+                crops,
+                boxes=boxes,
+                output_dir=Path(temp_dir),
+                base_name="sample_grid",
+                filename_prefix="walk",
+                naming_mode="sequence",
+                filename_overrides={id(boxes[0]): "封面"},
+            )
+
+            self.assertEqual([path.name for path in exported], [
+                "封面.png",
+                "walk_0002.png",
+                "walk_0003.png",
+            ])
+
+    def test_custom_filenames_are_sanitized_and_deduplicated(self):
+        source_image = Image.new("RGB", (200, 100), "white")
+        boxes = detect_fixed_grid(width=200, height=100, rows=1, cols=2, padding=0)
+        crops = crop_all(source_image, boxes)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            exported = export_crops(
+                crops,
+                boxes=boxes,
+                output_dir=Path(temp_dir),
+                base_name="sample_grid",
+                filename_overrides={
+                    id(boxes[0]): "封/面:?",
+                    id(boxes[1]): "封_面__",
+                },
+            )
+
+            self.assertEqual([path.name for path in exported], [
+                "封_面.png",
+                "封_面_2.png",
+            ])
+
     def test_export_sorts_boxes_before_writing_row_column_files(self):
         source_image = Image.new("RGB", (300, 200), "white")
         boxes = detect_fixed_grid(width=300, height=200, rows=2, cols=3, padding=0)

@@ -30,6 +30,10 @@ class GridCutterApp:
         self.loaded_image: LoadedImagePreview | None = None
         self.preview_photo: ImageTk.PhotoImage | None = None
         self.detected_boxes: list[Box] = []
+        self.custom_box_names: dict[int, str] = {}
+        self.label_item_to_box_id: dict[int, int] = {}
+        self.active_name_editor: tk.Entry | None = None
+        self.active_name_editor_window: int | None = None
         self.preview_scale = 1.0
         self.preview_origin = (0, 0)
 
@@ -42,10 +46,11 @@ class GridCutterApp:
         self.border_mode_var = tk.StringVar(value="include")
         self.filename_prefix_var = tk.StringVar(value="")
         self.naming_mode_var = tk.StringVar(value="position")
-        self.rounded_corners_var = tk.BooleanVar(value=False)
+        self.rounded_mode_var = tk.StringVar(value="auto")
         self.corner_radius_var = tk.StringVar(value="16")
         self.manual_controls: list[tk.Widget] = []
         self.border_controls: list[tk.Widget] = []
+        self.corner_radius_controls: list[tk.Widget] = []
 
         self._build_layout()
         self._setup_drag_and_drop()
@@ -66,7 +71,7 @@ class GridCutterApp:
 
         controls = ttk.Frame(self.root, padding=(12, 0, 12, 8))
         controls.grid(row=1, column=0, sticky="ew")
-        controls.columnconfigure(20, weight=1)
+        controls.columnconfigure(23, weight=1)
 
         rows_label = ttk.Label(controls, text="行数")
         rows_label.grid(row=0, column=0, sticky="w")
@@ -94,18 +99,41 @@ class GridCutterApp:
         ttk.Radiobutton(controls, text="位置", value="position", variable=self.naming_mode_var).grid(row=0, column=12, sticky="w")
         ttk.Radiobutton(controls, text="序列", value="sequence", variable=self.naming_mode_var).grid(row=0, column=13, sticky="w", padx=(0, 8))
 
-        ttk.Checkbutton(controls, text="圆角", variable=self.rounded_corners_var).grid(row=0, column=14, sticky="w", padx=(4, 4))
-        ttk.Label(controls, text="半径").grid(row=0, column=15, sticky="w")
-        ttk.Spinbox(controls, from_=0, to=200, width=5, textvariable=self.corner_radius_var).grid(row=0, column=16, sticky="w", padx=(4, 8))
+        ttk.Label(controls, text="圆角").grid(row=0, column=14, sticky="w", padx=(4, 4))
+        ttk.Radiobutton(
+            controls,
+            text="自动",
+            value="auto",
+            variable=self.rounded_mode_var,
+            command=self._sync_corner_radius_controls,
+        ).grid(row=0, column=15, sticky="w")
+        ttk.Radiobutton(
+            controls,
+            text="关闭",
+            value="off",
+            variable=self.rounded_mode_var,
+            command=self._sync_corner_radius_controls,
+        ).grid(row=0, column=16, sticky="w")
+        ttk.Radiobutton(
+            controls,
+            text="手动",
+            value="manual",
+            variable=self.rounded_mode_var,
+            command=self._sync_corner_radius_controls,
+        ).grid(row=0, column=17, sticky="w", padx=(0, 4))
+        radius_label = ttk.Label(controls, text="半径")
+        radius_label.grid(row=0, column=18, sticky="w")
+        radius_spinbox = ttk.Spinbox(controls, from_=0, to=200, width=5, textvariable=self.corner_radius_var)
+        radius_spinbox.grid(row=0, column=19, sticky="w", padx=(4, 8))
 
         border_label = ttk.Label(controls, text="边框")
-        border_label.grid(row=0, column=17, sticky="w", padx=(4, 4))
+        border_label.grid(row=0, column=20, sticky="w", padx=(4, 4))
         include_border_radio = ttk.Radiobutton(controls, text="保留", value="include", variable=self.border_mode_var)
-        include_border_radio.grid(row=0, column=18, sticky="w")
+        include_border_radio.grid(row=0, column=21, sticky="w")
         exclude_border_radio = ttk.Radiobutton(controls, text="去掉", value="exclude", variable=self.border_mode_var)
-        exclude_border_radio.grid(row=0, column=19, sticky="w", padx=(0, 8))
+        exclude_border_radio.grid(row=0, column=22, sticky="w", padx=(0, 8))
 
-        ttk.Label(controls, textvariable=self.output_dir_var, anchor="w").grid(row=0, column=20, sticky="ew", padx=(12, 0))
+        ttk.Label(controls, textvariable=self.output_dir_var, anchor="w").grid(row=0, column=23, sticky="ew", padx=(12, 0))
         self.manual_controls = [
             rows_label,
             rows_spinbox,
@@ -120,8 +148,13 @@ class GridCutterApp:
             include_border_radio,
             exclude_border_radio,
         ]
+        self.corner_radius_controls = [
+            radius_label,
+            radius_spinbox,
+        ]
         self._hide_manual_controls()
         self._hide_border_controls()
+        self._sync_corner_radius_controls()
 
         preview_frame = ttk.Frame(self.root, padding=(12, 0, 12, 8))
         preview_frame.grid(row=2, column=0, sticky="nsew")
@@ -163,6 +196,7 @@ class GridCutterApp:
 
         self.loaded_image = loaded
         self.detected_boxes = []
+        self.custom_box_names = {}
         self.file_info_var.set(
             f"{loaded.filename} | {loaded.width} x {loaded.height} | {loaded.format}"
         )
@@ -242,6 +276,7 @@ class GridCutterApp:
         try:
             _, _, padding = self._read_grid_settings()
             self.detected_boxes = detect_auto_regions(self.loaded_image.image, padding=padding)
+            self.custom_box_names = {}
         except Exception as exc:
             self.status_var.set(str(exc))
             return
@@ -273,6 +308,7 @@ class GridCutterApp:
                 cols=cols,
                 padding=padding,
             )
+            self.custom_box_names = {}
         except Exception as exc:
             self.status_var.set(str(exc))
             return
@@ -311,7 +347,7 @@ class GridCutterApp:
             self.loaded_image.image,
             self.detected_boxes,
             include_border=include_border,
-            rounded_corners=self.rounded_corners_var.get(),
+            rounded_mode=self.rounded_mode_var.get(),
             corner_radius=self._read_corner_radius(),
         )
         exported = export_crops(
@@ -321,6 +357,7 @@ class GridCutterApp:
             base_name=base_name,
             filename_prefix=self.filename_prefix_var.get(),
             naming_mode=self.naming_mode_var.get(),
+            filename_overrides=self.custom_box_names,
         )
         self.status_var.set(f"导出完成：{len(exported)} 张 PNG 已保存到 {Path(output_dir) / base_name}。")
 
@@ -349,7 +386,17 @@ class GridCutterApp:
         for widget in self.border_controls:
             widget.grid()
 
+    def _sync_corner_radius_controls(self) -> None:
+        if self.rounded_mode_var.get() == "manual":
+            for widget in self.corner_radius_controls:
+                widget.grid()
+            return
+        for widget in self.corner_radius_controls:
+            widget.grid_remove()
+
     def _draw_boxes(self) -> None:
+        self._close_name_editor(save=False)
+        self.label_item_to_box_id = {}
         if not self.detected_boxes:
             return
 
@@ -360,14 +407,67 @@ class GridCutterApp:
             x2 = origin_x + box.x2 * self.preview_scale
             y2 = origin_y + box.y2 * self.preview_scale
             self.preview_canvas.create_rectangle(x1, y1, x2, y2, outline="#e53935", width=2)
-            self.preview_canvas.create_text(
+            label_item = self.preview_canvas.create_text(
                 x1 + 6,
                 y1 + 6,
-                text=_box_label(box, index),
+                text=self._box_display_label(box, index),
                 fill="#e53935",
                 anchor="nw",
                 font=("Segoe UI", 10, "bold"),
             )
+            self.label_item_to_box_id[label_item] = id(box)
+            self.preview_canvas.tag_bind(
+                label_item,
+                "<Double-Button-1>",
+                lambda event, item=label_item, box_id=id(box): self._start_name_editor(event, item, box_id),
+            )
+
+    def _box_display_label(self, box: Box, index: int) -> str:
+        custom_name = self.custom_box_names.get(id(box), "").strip()
+        if custom_name:
+            return custom_name
+        return _box_label(box, index)
+
+    def _start_name_editor(self, event: tk.Event, label_item: int, box_id: int) -> None:
+        self._close_name_editor(save=False)
+        label_bbox = self.preview_canvas.bbox(label_item)
+        if label_bbox is None:
+            return
+
+        current_name = self.custom_box_names.get(box_id, self.preview_canvas.itemcget(label_item, "text"))
+        editor = ttk.Entry(self.preview_canvas, width=max(10, min(28, len(current_name) + 4)))
+        editor.insert(0, current_name)
+        editor.select_range(0, tk.END)
+        editor.focus_set()
+
+        x1, y1, _, _ = label_bbox
+        window = self.preview_canvas.create_window(x1, y1, anchor="nw", window=editor)
+        self.active_name_editor = editor
+        self.active_name_editor_window = window
+
+        editor.bind("<Return>", lambda _event: self._close_name_editor(save=True, box_id=box_id))
+        editor.bind("<FocusOut>", lambda _event: self._close_name_editor(save=True, box_id=box_id))
+        editor.bind("<Escape>", lambda _event: self._close_name_editor(save=False))
+
+    def _close_name_editor(self, save: bool, box_id: int | None = None) -> None:
+        editor = self.active_name_editor
+        if editor is not None and save and box_id is not None:
+            new_name = editor.get().strip()
+            if new_name:
+                self.custom_box_names[box_id] = new_name
+            else:
+                self.custom_box_names.pop(box_id, None)
+
+        if self.active_name_editor_window is not None:
+            self.preview_canvas.delete(self.active_name_editor_window)
+
+        if editor is not None:
+            editor.destroy()
+
+        self.active_name_editor = None
+        self.active_name_editor_window = None
+        if save and self.loaded_image is not None:
+            self._draw_preview(self.loaded_image)
 
 
 def _box_label(box: Box, index: int) -> str:

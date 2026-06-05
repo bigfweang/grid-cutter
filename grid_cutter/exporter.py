@@ -13,6 +13,7 @@ def export_crops(
     base_name: str,
     filename_prefix: str = "",
     naming_mode: str = "position",
+    filename_overrides: dict[int, str] | None = None,
 ) -> list[Path]:
     if len(crops) != len(boxes):
         raise ValueError("Crops and boxes must have the same length.")
@@ -30,15 +31,23 @@ def export_crops(
         prefix = _safe_filename_prefix(base_name) or "frame"
 
     exported: list[Path] = []
+    used_filenames: set[str] = set()
+    filename_overrides = filename_overrides or {}
     for index, (box, (row, col)) in enumerate(zip(ordered_boxes, row_cols), start=1):
         crop = crop_by_box[id(box)]
-        path = target_dir / _export_filename(
-            row=row,
-            col=col,
-            index=index,
-            prefix=prefix,
-            naming_mode=naming_mode,
-        )
+        custom_name = safe_filename_stem(filename_overrides.get(id(box), ""))
+        if custom_name:
+            filename = f"{custom_name}.png"
+        else:
+            filename = _export_filename(
+                row=row,
+                col=col,
+                index=index,
+                prefix=prefix,
+                naming_mode=naming_mode,
+            )
+        filename = _unique_filename(filename, used_filenames)
+        path = target_dir / filename
         crop.save(path, format="PNG")
         exported.append(path)
 
@@ -56,8 +65,25 @@ def _export_filename(row: int, col: int, index: int, prefix: str, naming_mode: s
 
 
 def _safe_filename_prefix(prefix: str) -> str:
-    cleaned = "".join(char if char.isalnum() or char in {"-", "_"} else "_" for char in prefix.strip())
+    return safe_filename_stem(prefix)
+
+
+def safe_filename_stem(name: str) -> str:
+    cleaned = "".join(char if char.isalnum() or char in {"-", "_"} else "_" for char in name.strip())
     return cleaned.strip("._ ")
+
+
+def _unique_filename(filename: str, used_filenames: set[str]) -> str:
+    path = Path(filename)
+    stem = path.stem
+    suffix = path.suffix or ".png"
+    candidate = f"{stem}{suffix}"
+    counter = 2
+    while candidate.lower() in used_filenames:
+        candidate = f"{stem}_{counter}{suffix}"
+        counter += 1
+    used_filenames.add(candidate.lower())
+    return candidate
 
 
 def _box_row_cols(boxes: list[Box]) -> list[tuple[int, int]]:
